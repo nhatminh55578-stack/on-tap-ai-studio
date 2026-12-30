@@ -2323,8 +2323,8 @@ const QuizCore = (() => {
     return {id:uid(),type,prompt,options,answer,explanation:'',review:answer===null,source:''};
   }
   function parse(text) {
-    const lines=clean(text).split('\n'), result=[];
-    let group=null, sectionTF=false;
+    const lines=clean(text).replace(/(?<!\S)(?=(?:Câu|Question)\s*\d+\s*[.:)\-])/gi,'\n').split('\n'), result=[], keys=new Map();
+    let group=null, sectionTF=false, keySection=false;
     const flush=()=>{
       if(!group)return;
       const g=group;group=null;
@@ -2341,6 +2341,16 @@ const QuizCore = (() => {
     const answerValue=s=>{let a=s.match(/\b([A-D])\b/i);return a?'ABCD'.indexOf(a[1].toUpperCase()):null};
     for(let raw of lines) {
       let line=raw.trim();if(!line)continue;
+      if(/^(?:bảng\s+)?đáp án(?:\s+(?:tham khảo|trắc nghiệm))?\s*[:.]?\s*$/i.test(line)){
+        flush();keySection=true;continue;
+      }
+      if(/^(?:bảng\s+)?đáp án\s*[:.]\s*\d/i.test(line)){
+        flush();keySection=true;line=line.replace(/^(?:bảng\s+)?đáp án\s*[:.]\s*/i,'');
+      }
+      if(keySection){
+        for(const m of line.matchAll(/(?:Câu\s*)?(\d+)\s*[.):\-]?\s*([A-D])(?=\s|[,;|.]|$)/gi))keys.set(+m[1],'ABCD'.indexOf(m[2].toUpperCase()));
+        continue;
+      }
       if(/^phần\s+(?:ii|2)\b/i.test(line)){flush();sectionTF=true;continue}
       if(/^phần\s+(?:i|1)\b/i.test(line)){flush();sectionTF=false;continue}
       const head=line.match(/^(?:Câu|Question)\s*(\d+)\s*[.:)\-]\s*(.*)$/i);
@@ -2363,7 +2373,14 @@ const QuizCore = (() => {
       else if(typeof group.last==='number'){group.options[group.last]+=' '+line}
       else group.prompt+=(group.prompt?'\n':'')+line;
     }
-    flush();return result;
+    flush();
+    for(const q of result){
+      const m=q.source.match(/^Câu (\d+)$/);
+      if(m&&q.answer===null&&keys.has(+m[1])&&result.filter(x=>x.source===q.source).length===1){
+        q.answer=keys.get(+m[1]);q.review=true;
+      }
+    }
+    return result;
   }
   async function unzipEntry(buffer, name){
     const bytes=new Uint8Array(buffer),v=new DataView(buffer);
@@ -2525,7 +2542,7 @@ async function readFile(f){
     else if(ext==='docx'){
       const xml=await C.unzipEntry(await f.arrayBuffer(),'word/document.xml');
       const doc=new DOMParser().parseFromString(xml,'application/xml');
-      text=[...doc.getElementsByTagName('w:p')].map(p=>[...p.getElementsByTagName('w:t')].map(t=>t.textContent).join('')).join('\n');
+      text=[...doc.getElementsByTagName('w:p')].map(p=>[...p.getElementsByTagName('*')].map(t=>t.tagName==='w:t'?t.textContent:t.tagName==='w:br'?'\n':t.tagName==='w:tab'?'\t':'').join('')).join('\n');
     }else if(ext==='pdf'){
       const pdfjs=await import('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.mjs');
       pdfjs.GlobalWorkerOptions.workerSrc='https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.mjs';
